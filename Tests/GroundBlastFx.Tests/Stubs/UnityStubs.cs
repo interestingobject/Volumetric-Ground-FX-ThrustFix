@@ -254,11 +254,12 @@ namespace UnityEngine
 
     public class Material : Object
     {
+        public readonly Dictionary<int, float> Floats = new Dictionary<int, float>();
         public Material(Shader shader) { }
         public void SetTexture(string name, Texture value) { }
         public void SetInt(string name, int value) { }
         public void SetInt(int id, int value) { }
-        public void SetFloat(string name, float value) { }
+        public void SetFloat(string name, float value) { Floats[Shader.PropertyToID(name)] = value; }
         public void SetVector(string name, Vector4 value) { }
         public void SetColor(string name, Color value) { }
         public void SetVectorArray(string name, Vector4[] values) { }
@@ -312,15 +313,32 @@ namespace UnityEngine.Rendering
         public static implicit operator RenderTargetIdentifier(Texture texture) => default;
     }
 
+    /// <summary>Retient les valeurs globales en vigueur au moment de chaque passe.</summary>
     public class CommandBuffer
     {
-        public void Clear() { }
+        private readonly Dictionary<int, float> _globals = new Dictionary<int, float>();
+        private readonly Dictionary<int, Dictionary<int, float>> _globalsOfPass = new Dictionary<int, Dictionary<int, float>>();
+        private Material _material;
+
+        /// <summary>Valeur que lirait le shader dans cette passe : celle du matériau si elle existe, sinon la globale.</summary>
+        public float Seen(int pass, string name)
+        {
+            int id = Shader.PropertyToID(name);
+            return _material.Floats.TryGetValue(id, out float own) ? own : _globalsOfPass[pass][id];
+        }
+
+        public void Clear() { _globals.Clear(); _globalsOfPass.Clear(); }
         public void SetGlobalInt(int id, int value) { }
+        public void SetGlobalFloat(int id, float value) { _globals[id] = value; }
         public void SetGlobalTexture(int id, RenderTargetIdentifier value) { }
         public void GetTemporaryRT(int id, int width, int height, int depth, FilterMode filter, RenderTextureFormat format) { }
         public void ReleaseTemporaryRT(int id) { }
         public void Blit(RenderTargetIdentifier source, RenderTargetIdentifier target) { }
-        public void Blit(RenderTargetIdentifier source, RenderTargetIdentifier target, Material material, int pass) { }
+        public void Blit(RenderTargetIdentifier source, RenderTargetIdentifier target, Material material, int pass)
+        {
+            _material = material;
+            _globalsOfPass[pass] = new Dictionary<int, float>(_globals);
+        }
         public void DrawProceduralIndirect(Matrix4x4 matrix, Material material, int pass, MeshTopology topology, ComputeBuffer args) { }
     }
 }

@@ -339,6 +339,28 @@ namespace GroundBlastFx.Tests
             }
         }
 
+        // --- Feu du pas, de jour ---
+
+        [Test]
+        public static void TheFireFadesSmoothlyWhenTheRocketSlidesOffThePad()
+        {
+            LaunchPadBench b = Rocket(1f);
+            b.Ignite(RocketKN);
+            b.Run(1f);
+            Assert.Near(-0.55, b.Drawn.Seen(0, "_GENight"), 0.001, "sur le pas : feu au cœur de la vapeur");
+            float last = -0.55f, step = 0f;
+            for (int frame = 0; frame < 300; frame++)
+            {
+                b.OffsetX = Math.Min(frame * 0.5f, 100f);
+                b.Frame();
+                float now = b.Drawn.Seen(0, "_GENight");
+                step = Math.Max(step, Math.Abs(now - last));
+                last = now;
+            }
+            Assert.Near(0, last, 0.001, "sur l'herbe : lumière du jour, comme avant");
+            Assert.True(step < 0.08f, "la lueur saute de " + step.ToString("F3") + " en une image");
+        }
+
         // --- Régularité ---
 
         /// <summary>

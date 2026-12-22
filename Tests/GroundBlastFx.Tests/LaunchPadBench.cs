@@ -54,6 +54,8 @@ namespace GroundBlastFx.Tests
         public readonly ImpactAggregator Aggregator = new ImpactAggregator();
         public readonly JetBuffer Jets = new JetBuffer();
         public readonly JetHit[] Hits = new JetHit[64];
+        /// <summary>Commandes de dessin de la dernière image (tout sauf l'eau).</summary>
+        public readonly UnityEngine.Rendering.CommandBuffer Drawn = new UnityEngine.Rendering.CommandBuffer();
         /// <summary>Appelé juste après EndTick, comme le journal des sondages vides dans GroundBlastFxAddon.</summary>
         public Action AfterTick = null;
 
@@ -192,6 +194,7 @@ namespace GroundBlastFx.Tests
             int count = Tracker.BuildOutput(_clusters, _camera.transform.position, _settings, FrameS);
             RenderEnvironment env = RenderEnvironment.FromSun(Vector3.up, Color.white, Vector3.up, 1f, Color.white, Time.time, FrameS);
             _core.Prepare(_camera, _clusters, count, _marks, 0, _settings, ref env);
+            _core.Record(Drawn, 640, 360, 2, 1);
         }
 
         private void SetFault(SampleFault fault, bool on)

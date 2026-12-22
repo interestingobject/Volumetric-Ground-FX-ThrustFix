@@ -94,6 +94,12 @@ namespace GroundBlastFx.Rendering
         public static bool ForceAnalytic;
         /// <summary>1.0.2 : écrit la profondeur du nuage opaque (passe 3). Faux = comportement 1.0.1 (diagnostic du banc).</summary>
         public static bool WriteCloudDepth = true;
+        /// <summary>
+        /// Obscurité envoyée de jour à la vapeur d'un pas de tir en feu. Le shader élargit la lueur du feu de 0 (jour) à 1 (nuit)
+        /// sans borner la valeur : sous 0, elle se resserre. À -0,55 elle garde sa force sur un tiers de son rayon et reste au
+        /// cœur de la vapeur. À 0 elle en débordait : vapeur rouge vue de côté, blanche vue dans l'axe de la tranchée.
+        /// </summary>
+        private const float PadFireByDay = -0.55f;
 
         private static readonly int LowId = Shader.PropertyToID("_GELowTarget");
         private static readonly int CopyId = Shader.PropertyToID("_GECopyTarget");
@@ -102,6 +108,7 @@ namespace GroundBlastFx.Rendering
         private static readonly int LowTexId = Shader.PropertyToID("_GELowTex");
         private static readonly int CountId = Shader.PropertyToID("_GECount");
         private static readonly int SurfaceGroupId = Shader.PropertyToID("_GESurfaceGroup");
+        private static readonly int NightId = Shader.PropertyToID("_GENight");
 
         // Tableaux par slot (index = slot, pas l'ordre des foyers du Core).
         private readonly Vector4[] _points = new Vector4[MaxClusters];
@@ -950,7 +957,6 @@ namespace GroundBlastFx.Rendering
             m.SetInt(CountId, MaxClusters);
             m.SetInt("_GEMarkCount", _markCount);
             m.SetFloat("_GESimBlend", _simActive ? 1f : 0f);
-            m.SetFloat("_GENight", _night);
             m.SetVectorArray("_GEGroundColW", _groundColW);
             if (_simActive && _simRead != null) m.SetTexture("_GEField", _simRead);
             m.SetVector("_GEFieldDims", new Vector4(_simX, _simY, _simZ, MaxClusters));
@@ -1064,7 +1070,11 @@ namespace GroundBlastFx.Rendering
                 cmd.SetGlobalTexture(GroundColId, _gcRead);
             }
             cmd.GetTemporaryRT(LowId, lw, lh, 0, FilterMode.Bilinear, RenderTextureFormat.ARGBHalf);
+            // L'obscurité passe par le tampon de commandes et non par le matériau : le volume et la composition (ombre du nuage
+            // au sol, traces chaudes) ne reçoivent pas la même.
+            cmd.SetGlobalFloat(NightId, CloudNight(surfaceGroup));
             cmd.Blit(BuiltinRenderTextureType.CameraTarget, LowId, _volume, 0);
+            cmd.SetGlobalFloat(NightId, _night);
             cmd.SetGlobalTexture(LowTexId, LowId);
             cmd.GetTemporaryRT(CopyId, width, height, 0, FilterMode.Bilinear, RenderTextureFormat.ARGBHalf);
             cmd.Blit(BuiltinRenderTextureType.CameraTarget, CopyId);
@@ -1089,6 +1099,27 @@ namespace GroundBlastFx.Rendering
             cmd.ReleaseTemporaryRT(CopyId);
             cmd.ReleaseTemporaryRT(LowId);
             cmd.SetGlobalInt(SurfaceGroupId, 0);
+        }
+
+        /// <summary>
+        /// Obscurité vue par le volume : celle de la scène, sauf de jour au-dessus d'un pas de tir en feu. Les foyers d'une passe
+        /// partagent cette valeur : si un autre foyer brûle en même temps, chacun compte selon sa flamme. Quand la fusée passe
+        /// du pas à l'herbe, la lueur change ainsi progressivement.
+        /// </summary>
+        private float CloudNight(int surfaceGroup)
+        {
+            float padFire = 0f, otherFire = 0f;
+            for (int i = 0; i < MaxClusters; i++)
+            {
+                bool visible = _params[i].x >= 0.002f, vacuum = _params[i].w > 0.5f;
+                if (!visible || vacuum || !MatchesSurface(i, surfaceGroup)) continue;
+                float fire = Mathf.Clamp01(_flames[i].w);
+                if (_params[i].z == (float)SurfaceKind.LaunchPad) padFire += fire;
+                else otherFire += fire;
+            }
+            if (padFire <= 0f) return _night;
+            float byDay = PadFireByDay * padFire / (padFire + otherFire);
+            return _night + (1f - _night) * byDay;
         }
 
         private bool MatchesSurface(int slot, int surfaceGroup)
