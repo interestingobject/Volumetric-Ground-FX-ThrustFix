@@ -181,8 +181,8 @@ namespace UnityEngine
 
     public struct RaycastCommand
     {
-        /// <summary>Panne simulée : le lot rend des résultats vides alors que la scène est intacte.</summary>
-        public static bool BatchComesBackEmpty;
+        /// <summary>Panne simulée : les rayons partis de ces points reviennent vides alors que la scène est intacte.</summary>
+        public static Func<Vector3, bool> ComesBackEmpty;
 
         public Vector3 from, direction;
         public float distance;
@@ -200,7 +200,8 @@ namespace UnityEngine
             {
                 RaycastCommand c = commands[i];
                 RaycastHit hit = default;
-                if (!BatchComesBackEmpty && c.distance > 0f) Physics.Scene(c.from, c.direction, c.distance, c.layerMask, out hit);
+                bool empty = c.distance <= 0f || (ComesBackEmpty != null && ComesBackEmpty(c.from));
+                if (!empty) Physics.Scene(c.from, c.direction, c.distance, c.layerMask, out hit);
                 results[i] = hit;
             }
             return default;

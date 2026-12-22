@@ -13,9 +13,9 @@ namespace GroundBlastFx.Tests
 {
     /// <summary>
     /// Panne d'un seul sondage pendant le tir, à chaque étape où il peut revenir vide : moteur lu comme éteint, lot de
-    /// rayons vide, décor absent de la scène physique, vaisseau figé.
+    /// rayons vide, décor absent de la scène physique, vaisseau figé, rayons vides sous un seul moteur (LostEngine).
     /// </summary>
-    internal enum SampleFault { EngineOut, RaysEmpty, SceneryGone, VesselPacked }
+    internal enum SampleFault { EngineOut, RaysEmpty, SceneryGone, VesselPacked, OneJetEmpty }
 
     /// <summary>Une ligne « Vapeur du pad » du journal du mod.</summary>
     internal sealed class PadEvent
@@ -42,6 +42,8 @@ namespace GroundBlastFx.Tests
         public readonly List<PadEvent> Events = new List<PadEvent>();
         /// <summary>Hauteur (m) des tuyères au-dessus de la table du pas, et décalage horizontal de la fusée.</summary>
         public float HeightM = 0.7f, OffsetX = 0f;
+        /// <summary>Numéro du moteur touché par SampleFault.OneJetEmpty.</summary>
+        public int LostEngine = 0;
         /// <summary>Sondages faits depuis l'allumage.</summary>
         public int SamplesSinceIgnition { get; private set; }
 
@@ -73,7 +75,7 @@ namespace GroundBlastFx.Tests
         {
             Time.time = 0f;
             Physics.Scene = Raycast;
-            RaycastCommand.BatchComesBackEmpty = false;
+            RaycastCommand.ComesBackEmpty = null;
             _sceneryGone = false;
             FlightGlobals.VesselsLoaded.Clear();
             FlightGlobals.VesselsLoaded.Add(Rocket);
@@ -202,7 +204,11 @@ namespace GroundBlastFx.Tests
             switch (fault)
             {
                 case SampleFault.EngineOut: foreach (ModuleEngines engine in _engines) engine.flameout = on; break;
-                case SampleFault.RaysEmpty: RaycastCommand.BatchComesBackEmpty = on; break;
+                case SampleFault.RaysEmpty: RaycastCommand.ComesBackEmpty = on ? from => true : null; break;
+                case SampleFault.OneJetEmpty:
+                    Vector3 lost = _engines[LostEngine].thrustTransforms[0].position;
+                    RaycastCommand.ComesBackEmpty = on ? from => (from - lost).magnitude < 0.01f : null;
+                    break;
                 case SampleFault.SceneryGone: _sceneryGone = on; break;
                 case SampleFault.VesselPacked: Rocket.packed = on; break;
             }
@@ -287,15 +293,18 @@ namespace GroundBlastFx.Tests
             }
         }
 
-        /// <summary>Numéro du premier foyer dont le moteur brûle ; 0 s'il n'y en a pas.</summary>
-        public int BurningSpotId
+        /// <summary>Premier foyer dont le moteur brûle ; null s'il n'y en a pas.</summary>
+        public ClusterState BurningSpot
         {
             get
             {
-                for (int i = 0; i < Tracker.Capacity; i++) if (Tracker[i].InUse && Tracker[i].EnginesActive) return Tracker[i].Id;
-                return 0;
+                for (int i = 0; i < Tracker.Capacity; i++) if (Tracker[i].InUse && Tracker[i].EnginesActive) return Tracker[i];
+                return null;
             }
         }
+
+        /// <summary>Numéro du premier foyer dont le moteur brûle ; 0 s'il n'y en a pas.</summary>
+        public int BurningSpotId => BurningSpot == null ? 0 : BurningSpot.Id;
 
         /// <summary>Bouffées visibles envoyées au GPU, tous foyers réunis.</summary>
         public int PuffCount

@@ -1,4 +1,7 @@
 using System;
+using System.Collections.Generic;
+using GroundBlastFx.Contracts;
+using GroundBlastFx.Core;
 
 namespace GroundBlastFx.Tests
 {
@@ -143,8 +146,8 @@ namespace GroundBlastFx.Tests
         public static void HoldingSteamAddsNoScorchDose()
         {
             LaunchPadBench b = Rocket(1f);
-            var scorch = new Core.ScorchManager();
-            var marks = new Contracts.ScorchMark[1];
+            var scorch = new ScorchManager();
+            var marks = new ScorchMark[1];
             scorch.Clear();
             b.Ignite(RocketKN);
             b.Run(1f);
@@ -265,6 +268,117 @@ namespace GroundBlastFx.Tests
             b.Run(4f, t => LaunchPadBench.SetThrust(engine, 10f + 140f * t));
             Expect(b, "PulseStart", 0, "montée de 10 à 570 kN en 4 s");
             Expect(b, "FeedStart", 1, "montée de 10 à 570 kN en 4 s");
+        }
+
+        // --- Rayon central vide au-dessus du pas : il ne reste que le niveau de la mer, 72 m sous la table ---
+
+        /// <summary>Un tir de 4 s : vitesse de sortie, vapeur aux deux bouches et hauteur de l'impact à chaque image.</summary>
+        private static List<float[]> Film(float thrustKN, float heightM, bool landing, params int[] emptySamples)
+        {
+            var b = new LaunchPadBench { HeightM = heightM };
+            if (landing) b.Rocket.situation = Vessel.Situations.FLYING;
+            b.AddEngine(0f);
+            foreach (int sample in emptySamples) b.FailSample(sample, SampleFault.RaysEmpty);
+            b.Ignite(thrustKN);
+            var film = new List<float[]>();
+            for (int frame = 0; frame < 240; frame++)
+            {
+                b.Frame();
+                ClusterState spot = b.BurningSpot;
+                film.Add(spot == null ? new float[4] : new[] { b.ExitSpeed, b.SteamAtMouth(0), b.SteamAtMouth(1), spot.WorldImpact.y });
+            }
+            return film;
+        }
+
+        private static void ExpectSameFilm(List<float[]> expected, List<float[]> film, string when)
+        {
+            for (int frame = 0; frame < film.Count; frame++)
+            {
+                string at = when + ", image " + frame;
+                Assert.Near(expected[frame][0], film[frame][0], 0.1, at + " : vitesse de sortie (m/s)");
+                Assert.Near(expected[frame][1], film[frame][1], 0.01, at + " : vapeur à la bouche 0");
+                Assert.Near(expected[frame][2], film[frame][2], 0.01, at + " : vapeur à la bouche 1");
+                Assert.Near(expected[frame][3], film[frame][3], 0.1, at + " : hauteur de l'impact (m)");
+            }
+        }
+
+        private static void CheckEmptyRays(float thrustKN, bool landing)
+        {
+            foreach (float heightM in new[] { 0.7f, 20f })
+            {
+                string when = thrustKN + " kN à " + heightM + " m, sondage vide ";
+                List<float[]> expected = Film(thrustKN, heightM, landing);
+                ExpectSameFilm(expected, Film(thrustKN, heightM, landing, 4, 7, 75), when + "trois fois, séparément");
+                ExpectSameFilm(expected, Film(thrustKN, heightM, landing, 75, 76), when + "deux fois de suite");
+            }
+        }
+
+        [Test]
+        public static void AnEmptyRayDoesNotSendASmallRocketToTheSea() { CheckEmptyRays(RocketKN, false); }
+
+        [Test]
+        public static void AnEmptyRayDoesNotSendAHeavyRocketToTheSea()
+        {
+            // À partir de 1,4 MN, la zone du foyer dépasse 72 m : il acceptait l'impact sur la mer et y descendait.
+            CheckEmptyRays(1400f, false);
+            CheckEmptyRays(2500f, false);
+            CheckEmptyRays(8000f, false);
+        }
+
+        [Test]
+        public static void AnEmptyRayDoesNotSendALandingRocketToTheSea() { CheckEmptyRays(2500f, true); }
+
+        [Test]
+        public static void OneEmptyRayAmongTwoEnginesKeepsTheSameSteam()
+        {
+            foreach (float thrustKN in new[] { 285f, 700f, 2500f })
+                for (int lost = 0; lost < 2; lost++)
+                {
+                    var b = new LaunchPadBench { HeightM = 5f, LostEngine = lost };
+                    b.AddEngine(-0.6f);
+                    b.AddEngine(0.6f);
+                    b.FailSample(75, SampleFault.OneJetEmpty);
+                    b.Ignite(thrustKN);
+                    while (b.SamplesSinceIgnition <= 75) b.Frame();
+                    string when = "2 × " + thrustKN + " kN, moteur " + lost + " sans rayon";
+                    Assert.Equal(1, b.BurningSpots, when + " : nombre de foyers");
+                    b.Run(1f);
+                    Expect(b, "PulseStart", 1, when);
+                    Expect(b, "FeedStart", 1, when);
+                    Expect(b, "FeedStop", 0, when);
+                }
+        }
+
+        [Test]
+        public static void AnEmptyRayAtIgnitionOnlyDelaysTheSteam()
+        {
+            foreach (float thrustKN in new[] { RocketKN, 2500f })
+            {
+                LaunchPadBench b = Rocket(0.7f);
+                b.FailSample(0, SampleFault.RaysEmpty);
+                b.Ignite(thrustKN);
+                b.NextSample();
+                b.NextSample();
+                Assert.Equal((int)SurfaceKind.LaunchPad, (int)b.BurningSpot.Surface, thrustKN + " kN : surface du foyer");
+                b.Run(1f);
+                Expect(b, "PulseStart", 1, thrustKN + " kN, premier sondage vide");
+                Expect(b, "FeedStart", 1, thrustKN + " kN, premier sondage vide");
+            }
+        }
+
+        [Test]
+        public static void ARocketThatReallyLeavesForTheSeaIsFollowed()
+        {
+            foreach (float thrustKN in new[] { RocketKN, 2500f })
+            {
+                LaunchPadBench b = Rocket(5f);
+                for (int sample = 75; sample < 100; sample++) b.FailSample(sample, SampleFault.SceneryGone);
+                b.Ignite(thrustKN);
+                while (b.SamplesSinceIgnition <= 76) b.Frame();
+                Assert.Near(5, b.BurningSpot.StandoffM, 0.1, thrustKN + " kN : deux sondages au-dessus de la mer, le foyer attend");
+                b.NextSample();
+                Assert.Near(77, b.BurningSpot.StandoffM, 0.1, thrustKN + " kN : au troisième, le jet souffle sur la mer");
+            }
         }
 
         // --- Foyers voisins ---

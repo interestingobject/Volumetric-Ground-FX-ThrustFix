@@ -40,6 +40,7 @@ namespace GroundBlastFx.Tests
             // Lot de rayons vide : le même rayon relancé retrouve la table. Une grosse poussée sonde plus loin que la mer.
             ExpectLine(97f, SampleFault.RaysEmpty, kept, "étape=rayon (trouvé=rien", "même rayon relancé=« table du banc » à 0.70 m", "dernier sol à 0.70 m", steam);
             ExpectLine(570f, SampleFault.RaysEmpty, kept, "étape=rayon (trouvé=Water à 72.70 m", "même rayon relancé=« table du banc » à 0.70 m", steam);
+            ExpectLine(2500f, SampleFault.RaysEmpty, kept, "étape=rayon (trouvé=Water à 72.70 m", "même rayon relancé=« table du banc » à 0.70 m", steam);
             // Décor absent de la scène : le rayon relancé ne trouve rien non plus.
             ExpectLine(97f, SampleFault.SceneryGone, kept, "étape=rayon (trouvé=rien", "même rayon relancé=rien", steam);
         }

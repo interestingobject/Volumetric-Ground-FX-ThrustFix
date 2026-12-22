@@ -33,6 +33,9 @@ namespace GroundBlastFx.Core
         private readonly Dictionary<Transform, float>[] _padHistory = new Dictionary<Transform, float>[ClusterTracker.MissedTickLimit + 1];
         private int _currentSample;
 
+        /// <summary>Sondages de suite où le jet d'une tuyère n'a trouvé que la mer après un pas de tir.</summary>
+        private readonly Dictionary<Transform, int> _seaSamples = new Dictionary<Transform, int>();
+
         public ImpactAggregator()
         {
             for (int i = 0; i < _padHistory.Length; i++) _padHistory[i] = new Dictionary<Transform, float>();
@@ -40,9 +43,14 @@ namespace GroundBlastFx.Core
 
         private float PreviousPadThrust(ref JetSample jet)
         {
-            Transform nozzle = jet.Nozzle;
-            if (nozzle == null) return 0f;
-            _padHistory[_currentSample][nozzle] = jet.ThrustN;
+            if (jet.Nozzle == null) return 0f;
+            _padHistory[_currentSample][jet.Nozzle] = jet.ThrustN;
+            return LastPadThrust(jet.Nozzle);
+        }
+
+        /// <summary>Dernière poussée de cette tuyère sur un pas de tir ; 0 si elle n'y a pas soufflé aux trois derniers sondages.</summary>
+        private float LastPadThrust(Transform nozzle)
+        {
             int index = _currentSample;
             for (int age = 1; age <= ClusterTracker.MissedTickLimit; age++)
             {
@@ -51,6 +59,27 @@ namespace GroundBlastFx.Core
                 if (_padHistory[index].TryGetValue(nozzle, out float thrust)) return thrust;
             }
             return 0f;
+        }
+
+        /// <summary>
+        /// Vrai si ce jet passe d'un coup d'un pas de tir à la mer. Quand le rayon central revient vide au-dessus du pas du KSC,
+        /// il ne reste que le niveau de la mer, 72 m sous la table. À partir de 1,4 MN, le foyer du pas acceptait cet impact :
+        /// vitesse de sortie divisée par trois ou, avec plusieurs moteurs, vapeur coupée et second nuage à côté du premier.
+        /// Un tel sondage compte donc comme vide. Au troisième de suite, la fusée a vraiment quitté le pas.
+        /// </summary>
+        private bool LosesPadToSea(ref JetSample jet, ref JetHit hit)
+        {
+            if (jet.Nozzle == null) return false; // démo
+            if (hit.Surface != SurfaceKind.Water)
+            {
+                _seaSamples.Remove(jet.Nozzle);
+                return false;
+            }
+            bool alreadyCounting = _seaSamples.TryGetValue(jet.Nozzle, out int samples);
+            if (!alreadyCounting && !jet.PadLatched && LastPadThrust(jet.Nozzle) <= 0f) return false;
+            samples++;
+            _seaSamples[jet.Nozzle] = samples;
+            return samples < ClusterTracker.MissedTickLimit;
         }
 
         public GroupData[] Groups => _groups;
@@ -82,6 +111,7 @@ namespace GroundBlastFx.Core
                 if (!hits[i].Hit) continue;
                 ref JetSample j = ref jets.Items[i];
                 ref JetHit h = ref hits[i];
+                if (LosesPadToSea(ref j, ref h)) continue;
                 float pAmb = j.ForceVacuum ? 0f : j.AmbientPressureAtNozzlePa;
                 var input = new JetInput
                 {
