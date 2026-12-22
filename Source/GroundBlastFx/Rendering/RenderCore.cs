@@ -486,7 +486,7 @@ namespace GroundBlastFx.Rendering
             {
                 float a = _puffs[s].Opacity(items[i]);
                 if (a <= 0.002f) { _puffData[b + 2 * i] = Vector4.zero; _puffData[b + 2 * i + 1] = Vector4.zero; continue; }
-                _puffData[b + 2 * i] = new Vector4(items[i].X - drift.x, items[i].Y, items[i].Z - drift.y, items[i].Radius);
+                _puffData[b + 2 * i] = new Vector4(items[i].X - drift.x, items[i].Y, items[i].Z - drift.y, PadPuffs.VisibleRadius(items[i]));
                 _puffData[b + 2 * i + 1] = new Vector4(a, items[i].Tall, 0f, 0f);
             }
         }
@@ -738,7 +738,7 @@ namespace GroundBlastFx.Rendering
             // Aucun changement de rayon, hauteur, ancrage, densité, durée de vie ou apport nominal des bouffées.
             bool pulseEligible = enabled && c.EnginesActive && c.Surface == SurfaceKind.LaunchPad && !vacuum && HasDeflector(ref c) && channel > 0.2f && u > 8f;
             bool coldIgnition = c.TimeSinceIgnitionS < 0.15f && source < 0.15f;
-            float pulse = _thrustPulse[s].Step(_time, _sampleDt, c.TotalThrustN, pulseEligible, _slotFresh[s], coldIgnition);
+            float pulse = _thrustPulse[s].Step(_time, _sampleDt, c.TotalThrustN, pulseEligible, _slotFresh[s], coldIgnition, c.PreviousPadThrustN);
             float strength = VisualTuning.IgnitionStrength(settings.IgnitionStrength);
             pulse *= strength;
             float impulse = 1.8f * exitSpeed * _thrustPulse[s].Rise * strength;

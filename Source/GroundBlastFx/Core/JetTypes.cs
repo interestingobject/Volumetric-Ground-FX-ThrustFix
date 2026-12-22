@@ -7,6 +7,7 @@ namespace GroundBlastFx.Core
     public struct JetSample
     {
         public Vector3 NozzleWorld;
+        public Transform Nozzle;             // même tuyère d'un sondage à l'autre (null pour la démo)
         public Vector3 AxisWorld;            // direction du jet (+forward du thrustTransform), normalisée
         public float ThrustN;
         public float ExhaustVelocityMs;
@@ -58,6 +59,7 @@ namespace GroundBlastFx.Core
         public bool IsDemo;
         public int EngineCount;
         public float ThrustN;
+        public float PreviousPadThrustN;     // poussée précédente des seules tuyères de ce foyer
         public float MassFlowKgS;
         public Vector3 ImpactWorld;
         public Vector3 NormalWorld;

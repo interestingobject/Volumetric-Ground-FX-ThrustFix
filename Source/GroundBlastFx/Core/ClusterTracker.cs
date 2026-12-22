@@ -22,6 +22,12 @@ namespace GroundBlastFx.Core
 
         public const int MaxClusters = 32;
 
+        /// <summary>
+        /// Sondages consécutifs (25 Hz) sans jet avant de couper un foyer (≈ 0,12 s). Un ou deux sondages vides pendant que
+        /// le moteur brûle coupaient la vapeur, et la reprise passait pour un nouvel allumage : une déflagration de trop.
+        /// </summary>
+        public const int MissedTickLimit = 3;
+
         private readonly ClusterState[] _states = new ClusterState[MaxClusters];
         private readonly int[] _order = new int[MaxClusters];
         private int _nextId = 1;
@@ -60,7 +66,12 @@ namespace GroundBlastFx.Core
 
         public void BeginTick()
         {
-            for (int i = 0; i < MaxClusters; i++) _states[i].MatchedThisTick = false;
+            for (int i = 0; i < MaxClusters; i++)
+            {
+                ClusterState s = _states[i];
+                s.MatchedThisTick = false;
+                s.PreviousPadThrustN = null;
+            }
         }
 
         /// <summary>Intègre un foyer du sondage courant (déjà filtré : activation &gt; 0).</summary>
@@ -95,7 +106,12 @@ namespace GroundBlastFx.Core
                 float d = Vector3.Distance(s.WorldImpact, g.ImpactWorld);
                 float lim = Mathf.Max(p.ClusterMatchMinM, 1.5f * Mathf.Max(g.EnvelopeRadiusM, s.ImpingementRadiusM));
                 // Même foyer si l'impact reste dans sa zone (même éloigné de la dernière tache : fusée qui se déplace).
-                if ((d < lim || anchorD < domain) && d < bestD) { best = s; bestD = d; }
+                if (d >= lim && anchorD >= domain) continue;
+                // Un foyer qui vient de s'éteindre compte comme plus lointain qu'un foyer qui brûle. Sinon, deux taches réunies
+                // qui glissent de 1 m vers celle qui s'est éteinte lui rendaient le jet : arrêt d'un côté, déflagration de l'autre.
+                if (s.Surface == SurfaceKind.LaunchPad && !s.IsDemo && (!s.EnginesActive || s.MissedTicks > 0))
+                    d += p.ClusterMatchMinM;
+                if (d < bestD) { best = s; bestD = d; }
             }
             if (best == null && revive != null) best = revive;
 
@@ -122,8 +138,11 @@ namespace GroundBlastFx.Core
                 revived = true;
             }
             best.MatchedThisTick = true;
+            best.MissedTicks = 0;
             SetAnchor(best, ref g, body, created, revived);
             SetPhysics(best, ref g, body, p);
+            if (g.Surface == SurfaceKind.LaunchPad && !g.IsDemo)
+                best.PreviousPadThrustN = g.PreviousPadThrustN;
         }
 
         public void EndTick()
@@ -132,7 +151,13 @@ namespace GroundBlastFx.Core
             for (int i = 0; i < MaxClusters; i++)
             {
                 ClusterState s = _states[i];
-                if (s.InUse && s.EnginesActive && !s.MatchedThisTick) Cutoff(s, p);
+                if (!s.InUse || !s.EnginesActive || s.MatchedThisTick) continue;
+                if (s.Surface == SurfaceKind.LaunchPad && s.Medium == MediumKind.Atmosphere && !s.IsDemo)
+                {
+                    s.MissedTicks++;
+                    if (s.MissedTicks < MissedTickLimit) continue;
+                }
+                Cutoff(s, p);
             }
         }
 
@@ -528,6 +553,8 @@ namespace GroundBlastFx.Core
             c.Medium = s.Medium;
             c.EngineCount = s.EngineCount;
             c.TotalThrustN = on ? s.ThrustN : 0f;
+            c.PreviousPadThrustN = s.PreviousPadThrustN;
+            s.PreviousPadThrustN = null; // un sondage peut couvrir plusieurs images
             c.MassFlowKgS = on ? s.MassFlowKgS : 0f;
             c.ExhaustVelocityMs = s.ExhaustVelocityMs;
             c.ImpingementPressurePa = on ? s.ImpingementPressurePa : 0f;

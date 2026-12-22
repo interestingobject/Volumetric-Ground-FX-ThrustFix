@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using GroundBlastFx.Config;
 using GroundBlastFx.Contracts;
 using GroundBlastFx.Model;
@@ -27,6 +28,31 @@ namespace GroundBlastFx.Core
         private float[] _deckWeight = new float[16];
         private bool[] _keep = new bool[16];
 
+        // La poussée suit chaque tuyère, même si les taches fusionnent ou se séparent. Un moteur d'un autre foyer
+        // qui s'arrête au même instant ne doit pas masquer un allumage. Réutiliser les tables à chaque tour.
+        private readonly Dictionary<Transform, float>[] _padHistory = new Dictionary<Transform, float>[ClusterTracker.MissedTickLimit + 1];
+        private int _currentSample;
+
+        public ImpactAggregator()
+        {
+            for (int i = 0; i < _padHistory.Length; i++) _padHistory[i] = new Dictionary<Transform, float>();
+        }
+
+        private float PreviousPadThrust(ref JetSample jet)
+        {
+            Transform nozzle = jet.Nozzle;
+            if (nozzle == null) return 0f;
+            _padHistory[_currentSample][nozzle] = jet.ThrustN;
+            int index = _currentSample;
+            for (int age = 1; age <= ClusterTracker.MissedTickLimit; age++)
+            {
+                index--;
+                if (index < 0) index = _padHistory.Length - 1;
+                if (_padHistory[index].TryGetValue(nozzle, out float thrust)) return thrust;
+            }
+            return 0f;
+        }
+
         public GroupData[] Groups => _groups;
         public int GroupCount { get; private set; }
         public int HitJetCount { get; private set; }
@@ -44,6 +70,9 @@ namespace GroundBlastFx.Core
 
         public void Process(JetBuffer jets, JetHit[] hits, CelestialBody body)
         {
+            // Avancer aussi sur un sondage vide : après trois absences la prochaine poussée est un rallumage.
+            _currentSample = (_currentSample + 1) % _padHistory.Length;
+            _padHistory[_currentSample].Clear();
             PhysicsParams p = GeConfig.Physics;
             int n = jets.Count;
             EnsureJetCapacity(n);
@@ -173,6 +202,8 @@ namespace GroundBlastFx.Core
             {
                 int g = _group[k];
                 ref GroupData d = ref _groups[g];
+                if (_keep[g] && d.Surface == SurfaceKind.LaunchPad && !d.IsDemo)
+                    d.PreviousPadThrustN += PreviousPadThrust(ref jets.Items[_jetIndex[k]]);
                 float dist = Vector3.Distance(hits[_jetIndex[k]].PointWorld, d.ImpactWorld) + _eval[k].ImpingementRadiusM;
                 if (dist > d.EnvelopeRadiusM) d.EnvelopeRadiusM = dist;
             }

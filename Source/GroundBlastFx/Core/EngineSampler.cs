@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using GroundBlastFx.Config;
 using GroundBlastFx.Contracts;
 using GroundBlastFx.Model;
@@ -39,6 +40,7 @@ namespace GroundBlastFx.Core
             public Part Part;
             public float ExitRadiusM;
             public PropellantLight Light;
+            public bool Firing;                 // allumé au dernier sondage
         }
 
         private sealed class VesselEntry
@@ -49,6 +51,9 @@ namespace GroundBlastFx.Core
             public double LatchAltitude;
             public string SiteKey;
             public float TotalThrustN;
+            public int JetCount;                // jets au dernier sondage
+            public bool LostJets;               // moins de jets qu'au sondage d'avant
+            public EngineEntry StoppedEngine;   // moteur éteint depuis le sondage d'avant
         }
 
         private readonly Dictionary<Vessel, VesselEntry> _vessels = new Dictionary<Vessel, VesselEntry>();
@@ -77,6 +82,19 @@ namespace GroundBlastFx.Core
             return false;
         }
 
+        /// <summary>
+        /// true si ce vaisseau a donné moins de jets au dernier sondage qu'à celui d'avant ; <paramref name="note"/> dit
+        /// pourquoi (EmptySampleLog).
+        /// </summary>
+        public bool LostJets(Vessel v, out string note)
+        {
+            note = null;
+            if (v == null || !_vessels.TryGetValue(v, out VesselEntry e) || !e.LostJets) return false;
+            if (e.StoppedEngine != null) note = DescribeStop(e.StoppedEngine);
+            else note = e.TotalThrustN > 0f ? "allumés mais sans jet" : "aucun allumé, liste des moteurs relue";
+            return true;
+        }
+
         public void Collect(JetBuffer jets)
         {
             PhysicsParams p = GeConfig.Physics;
@@ -90,13 +108,21 @@ namespace GroundBlastFx.Core
                 UpdateLatch(v, entry, p);
 
                 float total = 0f;
+                entry.StoppedEngine = null;
                 for (int i = 0; i < entry.Engines.Count; i++)
                 {
-                    ModuleEngines m = entry.Engines[i].Module;
-                    if (IsFiring(m)) total += m.finalThrust;
+                    EngineEntry e = entry.Engines[i];
+                    bool firing = IsFiring(e.Module);
+                    if (e.Firing && !firing) entry.StoppedEngine = e;
+                    e.Firing = firing;
+                    if (firing) total += e.Module.finalThrust;
                 }
                 entry.TotalThrustN = total * 1000f;
+                int jetsBefore = entry.JetCount;
+                entry.JetCount = 0;
+                entry.LostJets = jetsBefore > 0;
                 if (total <= 0f) continue;
+                int firstJet = jets.Count;
 
                 float pAmb = (float)(v.staticPressurekPa * 1000.0);
                 // Longueur des rayons : hauteur d'activation de la poussée totale du vaisseau (+ marge).
@@ -106,7 +132,7 @@ namespace GroundBlastFx.Core
                 {
                     EngineEntry e = entry.Engines[i];
                     ModuleEngines m = e.Module;
-                    if (!IsFiring(m)) continue;
+                    if (!e.Firing) continue;
                     List<Transform> tts = m.thrustTransforms;
                     if (tts == null || tts.Count == 0) continue;
                     activeEngines++;
@@ -126,6 +152,7 @@ namespace GroundBlastFx.Core
                         if (thrust < 10f) continue;
                         var s = new JetSample
                         {
+                            Nozzle = t,
                             NozzleWorld = t.position,
                             AxisWorld = t.forward,
                             ThrustN = thrust,
@@ -146,6 +173,8 @@ namespace GroundBlastFx.Core
                         jets.Add(ref s);
                     }
                 }
+                entry.JetCount = jets.Count - firstJet;
+                entry.LostJets = entry.JetCount < jetsBefore;
             }
             ActiveEngineCount = activeEngines;
             PruneStale(loaded);
@@ -154,6 +183,15 @@ namespace GroundBlastFx.Core
         private static bool IsFiring(ModuleEngines m)
         {
             return m != null && m.isEnabled && m.EngineIgnited && !m.flameout && m.finalThrust > 0.001f;
+        }
+
+        /// <summary>État d'un moteur qui vient de s'arrêter, uniquement si le journal le demande.</summary>
+        private static string DescribeStop(EngineEntry e)
+        {
+            ModuleEngines m = e.Module;
+            if (m == null) return "module détruit";
+            return string.Format(CultureInfo.InvariantCulture, "actif={0}, allumé={1}, flameout={2}, gaz={3:F2}, poussée={4:F1} kN",
+                m.isEnabled, m.EngineIgnited, m.flameout, m.currentThrottle, m.finalThrust);
         }
 
         private VesselEntry GetEntry(Vessel v)

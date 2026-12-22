@@ -15,6 +15,7 @@ namespace GroundBlastFx.Core
         public bool IsDemo;
         public bool EnginesActive;
         public bool MatchedThisTick;
+        public int MissedTicks;                  // sondages consécutifs sans jet alors que le foyer est actif
         public float TimeSinceIgnitionS;
         public float TimeSinceCutoffS;
         public float DissipationTimeS;
@@ -45,6 +46,7 @@ namespace GroundBlastFx.Core
         public MediumKind Medium;
         public int EngineCount;
         public float ThrustN;
+        public float? PreviousPadThrustN;        // poussée précédente des tuyères du dernier sondage, à transmettre une fois
         public float MassFlowKgS;
         public float ExhaustVelocityMs;
         public float ImpingementRadiusM;
@@ -110,6 +112,8 @@ namespace GroundBlastFx.Core
             InUse = false;
             MatchedThisTick = false;
             EnginesActive = false;
+            MissedTicks = 0;
+            PreviousPadThrustN = null;
             TimeSinceIgnitionS = TimeSinceCutoffS = DissipationTimeS = FrontSpeedAtCutoffMs = IntensityAtCutoff = 0f;
             Body = null;
             AnchorTransform = null;

@@ -88,7 +88,8 @@ namespace GroundBlastFx.Core
             for (int i = 0; GeSettings.Renderer.EnableScorch && i < tracker.Capacity; i++)
             {
                 ClusterState s = tracker[i];
-                if (!s.InUse || !s.EnginesActive || s.Body != body) continue;
+                // Le maintien de la vapeur entre deux impacts ne chauffe pas le sol.
+                if (!s.InUse || !s.EnginesActive || !s.MatchedThisTick || s.Body != body) continue;
                 if (s.Surface == SurfaceKind.Water || s.Activation <= 0f || dt <= 0f) continue;
                 bool vacuum = s.Medium == MediumKind.Vacuum;
                 float radius = ScorchModel.Radius(vacuum, s.ImpingementRadiusM, s.FrontM, p);

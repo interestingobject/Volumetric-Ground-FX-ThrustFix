@@ -13,17 +13,23 @@ namespace GroundBlastFx.Rendering
         private float _lastTime, _lastThrust, _base, _peak, _candidateAge, _quiet;
         private float _amplitude, _pulseAge, _cooldown;
         // Lecture seule pour le journal du Rendering ; aucune modification du détecteur.
-        public float StartThrustN => _base;
-        public float RiseThrustN => _peak - _base;
+        public float StartThrustN => Math.Max(_base, 0f);
+        public float RiseThrustN => _peak - StartThrustN;
         public float Strength01 => _amplitude;
         public float Value { get; private set; }
         public float Rise { get; private set; } // incrément positif, consommé une seule fois par pas de temps
 
-        public float Step(float time, float dt, float thrustN, bool eligible, bool fresh, bool coldIgnition)
+        /// <summary>
+        /// Comparer les mêmes tuyères avant et après une fusion ou une séparation de foyers.
+        /// Entre deux sondages et pour les démos, conserver la comparaison image par image.
+        /// </summary>
+        public float Step(float time, float dt, float thrustN, bool eligible, bool fresh, bool coldIgnition, float? previousPadThrustN = null)
         {
             Rise = 0f;
-            if (!Finite(time) || !Finite(dt) || !Finite(thrustN)) { this = default; return 0f; }
+            float before = previousPadThrustN ?? (fresh ? 0f : _lastThrust);
+            if (!Finite(time) || !Finite(dt) || !Finite(thrustN) || !Finite(before)) { this = default; return 0f; }
             thrustN = Math.Max(thrustN, 0f);
+            before = Math.Max(before, 0f);
             if (!eligible || thrustN <= 0f)
             {
                 this = default;
@@ -35,7 +41,7 @@ namespace GroundBlastFx.Rendering
                 this = default;
                 _ready = true; _lastTime = time; _lastThrust = thrustN;
                 // Un foyer ancien qui change de slot/caméra n'est pas un nouvel allumage.
-                if (coldIgnition && dt > 0f && dt <= 0.2f && thrustN >= 25000f) Begin(0f, thrustN);
+                if (coldIgnition && dt > 0f && dt <= 0.2f && thrustN - before >= 25000f) Begin(before, thrustN);
                 return 0f;
             }
             // Deux Prepare à la même date (placement de caméra, pause) ne créent ni vieillissement ni nouvel événement.
@@ -52,6 +58,11 @@ namespace GroundBlastFx.Rendering
             _pulseAge += elapsed;
             if (_pending)
             {
+                // Pendant les 80 ms de confirmation, comparer le pic aux mêmes tuyères que le sondage courant.
+                // Une tuyère qui manque puis revient décale les deux bornes du saut, sans annuler l'allumage.
+                float change = before - _lastThrust;
+                _base += change;
+                _peak += change;
                 _candidateAge += elapsed;
                 // La hausse doit s'arrêter rapidement. Une montée lisse continue annule la candidature.
                 if (Math.Abs(thrustN - _peak) > 0.025f * Math.Max(_peak, 25000f)) _quiet = 0f;
@@ -60,7 +71,7 @@ namespace GroundBlastFx.Rendering
                 if (_candidateAge > 0.32f || thrustN < 0.85f * _peak) _pending = false;
                 else if (_quiet >= 0.08f)
                 {
-                    float rise = _peak - _base;
+                    float rise = RiseThrustN;
                     if (rise >= Math.Max(25000f, 0.18f * _peak))
                     {
                         float relative = Smooth(0.18f, 0.75f, rise / Math.Max(_peak, 1f));
@@ -71,9 +82,9 @@ namespace GroundBlastFx.Rendering
                     _pending = false;
                 }
             }
-            float jump = thrustN - _lastThrust;
+            float jump = thrustN - before;
             if (!_pending && _cooldown <= 0f && jump >= Math.Max(25000f, 0.18f * thrustN))
-                Begin(_lastThrust, thrustN);
+                Begin(before, thrustN);
             _lastThrust = thrustN;
             // Départ rapide, puis extinction exacte à 1 s : pas de suralimentation persistante du nuage.
             float previous = Value;

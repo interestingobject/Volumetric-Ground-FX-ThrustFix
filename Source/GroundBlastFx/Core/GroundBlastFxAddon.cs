@@ -26,6 +26,7 @@ namespace GroundBlastFx.Core
         private readonly SurfaceClassifier _classifier = new SurfaceClassifier();
         private readonly ImpactAggregator _aggregator = new ImpactAggregator();
         private readonly ClusterTracker _tracker = new ClusterTracker();
+        private readonly EmptySampleLog _emptySamples = new EmptySampleLog();
         private readonly ScorchManager _scorch = new ScorchManager();
         private readonly DemoDirector _demo = new DemoDirector();
         private readonly StockSurfaceFxSuppressor _stockFx = new StockSurfaceFxSuppressor();
@@ -204,6 +205,7 @@ namespace GroundBlastFx.Core
                     GroupData[] groups = _aggregator.Groups;
                     for (int i = 0; i < _aggregator.GroupCount; i++) _tracker.ApplyGroup(ref groups[i], _probeBody);
                     _tracker.EndTick();
+                    _emptySamples.Step(_tracker, _engines, _probe, _aggregator, _jets, _hits);
                     _ticks++;
                 }
                 CelestialBody body = FlightGlobals.currentMainBody;

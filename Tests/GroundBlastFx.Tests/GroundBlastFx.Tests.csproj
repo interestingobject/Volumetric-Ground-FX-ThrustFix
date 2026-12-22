@@ -1,6 +1,7 @@
 <!--
-  Tests unitaires du modèle physique.
-  Compile directement les sources de Source/GroundBlastFx/Physics (C# pur, sans UnityEngine) avec .NET 10.
+  Tests unitaires du modèle physique et banc « pas de tir ».
+  Compile directement les sources du mod avec .NET 10 : Physics (C# pur, sans UnityEngine), et pour le banc la chaîne
+  moteurs → rayons → foyers → rendu, avec des doubles de Unity et de KSP (dossier Stubs).
   Aucun paquet NuGet : petit exécuteur maison (Program.cs). Lancer : dotnet run -c Release
 -->
 <Project Sdk="Microsoft.NET.Sdk">
@@ -16,6 +17,21 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="..\..\Source\GroundBlastFx\Physics\**\*.cs" Link="Model\%(RecursiveDir)%(Filename)%(Extension)" />
+    <Compile Include="..\..\Source\GroundBlastFx\Contracts\*.cs" Link="Contracts\%(Filename)%(Extension)" />
+    <Compile Include="..\..\Source\GroundBlastFx\Config\CfgParse.cs" Link="Config\CfgParse.cs" />
+    <Compile Include="..\..\Source\GroundBlastFx\Core\JetTypes.cs" Link="Core\JetTypes.cs" />
+    <Compile Include="..\..\Source\GroundBlastFx\Core\EngineSampler.cs" Link="Core\EngineSampler.cs" />
+    <Compile Include="..\..\Source\GroundBlastFx\Core\ImpactAggregator.cs" Link="Core\ImpactAggregator.cs" />
+    <Compile Include="..\..\Source\GroundBlastFx\Core\ClusterState.cs" Link="Core\ClusterState.cs" />
+    <Compile Include="..\..\Source\GroundBlastFx\Core\ClusterTracker.cs" Link="Core\ClusterTracker.cs" />
+    <Compile Include="..\..\Source\GroundBlastFx\Core\ScorchManager.cs" Link="Core\ScorchManager.cs" />
+    <Compile Include="..\..\Source\GroundBlastFx\Core\EmptySampleLog.cs" Link="Core\EmptySampleLog.cs" />
+    <Compile Include="..\..\Source\GroundBlastFx\Surface\SurfaceProbe.cs" Link="Surface\SurfaceProbe.cs" />
+    <Compile Include="..\..\Source\GroundBlastFx\Rendering\RenderCore.cs" Link="Rendering\RenderCore.cs" />
+    <Compile Include="..\..\Source\GroundBlastFx\Rendering\ThrustPulse.cs" Link="Rendering\ThrustPulse.cs" />
+    <Compile Include="..\..\Source\GroundBlastFx\Rendering\PadFlowLog.cs" Link="Rendering\PadFlowLog.cs" />
+    <Compile Include="..\..\Source\GroundBlastFx\Rendering\PadIgnitionImpulse.cs" Link="Rendering\PadIgnitionImpulse.cs" />
+    <Compile Include="Stubs\*.cs" />
     <Compile Include="*.cs" />
   </ItemGroup>
 </Project>

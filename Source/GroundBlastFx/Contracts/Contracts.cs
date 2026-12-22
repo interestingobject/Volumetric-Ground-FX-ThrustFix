@@ -89,6 +89,9 @@ namespace GroundBlastFx.Contracts
         public Vector3 CloudUpWorld;
         // Air raréfié 0..1 (Duna ≈ 0,85 ; Kerbin 0 ; vide 1) : nappe d'éjectas en plus du nuage.
         public float ThinAir01;
+
+        // Poussée précédente des mêmes tuyères (N). Null entre sondages et en démo : le rendu garde son historique.
+        public float? PreviousPadThrustN;
     }
 
     public struct ScorchMark

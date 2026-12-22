@@ -14,6 +14,12 @@ namespace GroundBlastFx.Model
     {
         public const int Capacity = 160;
 
+        /// <summary>
+        /// Taille d'une bouffée quand elle apparaît au fond de sa bouche (part de sa taille entière). Elle grossit ensuite aussi
+        /// vite qu'elle avance : son bord arrière reste à la bouche jusqu'à ce que la suivante soit née à l'intérieur.
+        /// </summary>
+        public const float BirthSize = 0.05f;
+
         public struct Puff
         {
             public bool Alive;
@@ -21,6 +27,8 @@ namespace GroundBlastFx.Model
             public float Radius, R0, RMax, Density, Fade, Age, Life, Drag;
             public float Tall;   // étirement vertical au-dessus du centre (1 = ronde)
             public float TallK;  // part de cet étirement propre à la bouffée (tours de hauteurs variées)
+            public float Size;   // part de sa taille déjà sortie de la bouche (BirthSize à 1)
+            public float Growth; // hausse de Size (1/s)
         }
 
         /// <summary>Entrées d'un pas, dans le repère du nuage.</summary>
@@ -46,7 +54,7 @@ namespace GroundBlastFx.Model
 
         public readonly Puff[] Items = new Puff[Capacity];
         private readonly Random _rng;
-        private float _acc0, _acc1, _accC;
+        private float _acc0 = 1f, _acc1 = 1f, _accC;   // 1 = une bouffée est prête à sortir
         private bool _fedThisStep;
 
         public PadPuffs(int seed) { _rng = new Random(seed); }
@@ -54,7 +62,8 @@ namespace GroundBlastFx.Model
         public void Clear()
         {
             for (int i = 0; i < Capacity; i++) Items[i].Alive = false;
-            _acc0 = _acc1 = _accC = 0f;
+            _acc0 = _acc1 = 1f;
+            _accC = 0f;
         }
 
         /// <summary>
@@ -66,6 +75,12 @@ namespace GroundBlastFx.Model
             if (!q.Alive || q.Life <= 0f) return 0f;
             float t = q.Age / q.Life;
             return q.Density * q.Fade * (1f - SmoothStep(0.55f, 1f, t));
+        }
+
+        /// <summary>Rayon visible : la bouffée sort de sa bouche en grossissant au lieu d'apparaître d'un coup en entier.</summary>
+        public static float VisibleRadius(Puff q)
+        {
+            return q.Radius * q.Size;
         }
 
         public void Step(float dt, ref Inputs inp, Func<float, float, float> groundAt)
@@ -87,8 +102,10 @@ namespace GroundBlastFx.Model
                 q.Fade *= fade;
                 q.Tall = 1f + bigness * q.TallK * Clamp01(q.Age / 10f);
                 if (q.Age >= q.Life || q.Fade < 0.02f) { q.Alive = false; continue; }
-                // Freinage par l'air vers le vent (portée ≈ vitesse / freinage).
-                float keep = (float)Math.Exp(-q.Drag * dt);
+                q.Size = Math.Min(q.Size + q.Growth * dt, 1f);
+                // Freinage par l'air vers le vent (portée ≈ vitesse / freinage). Âge négatif : encore dans la bouche, le jet
+                // la pousse sans perte.
+                float keep = q.Age < 0f ? 1f : (float)Math.Exp(-q.Drag * dt);
                 q.Vx = inp.WindX + (q.Vx - inp.WindX) * keep;
                 q.Vz = inp.WindZ + (q.Vz - inp.WindZ) * keep;
                 q.X += q.Vx * dt; q.Z += q.Vz * dt;
@@ -120,18 +137,20 @@ namespace GroundBlastFx.Model
             float feedDensity = Clamp01(0.4f + inp.OutletFeed * 1.2f);
             float reach = 0.5f * inp.JetLength * Clamp((float)Math.Sqrt(scale), 1f, 2f);
             float drag = Clamp(Math.Max(inp.ExitSpeed, 5f) / Math.Max(reach, 15f), 0.05f, 6f);   // portée ≈ 0,5 L (× √taille)
-            if (inp.OutletCount > 0)
+            // Sans apport, la bouffée suivante se prépare (1 s au plus) : elle commence à sortir dès que le jet arrive. Le temps
+            // qu'elle met à sortir remplace l'attente d'avant la première bouffée.
+            if (inp.OutletCount > 0 && rate > 0f)
             {
                 _acc0 += rate * dt;
                 while (_acc0 >= 1f) { _acc0 -= 1f; Spawn(ref inp, inp.O0X, inp.O0Y, inp.O0Z, inp.D0X, inp.D0Z, inp.ExitSpeed, r0, drag, 0.22f, feedDensity); }
             }
-            else _acc0 = 0f;
-            if (inp.OutletCount > 1)
+            else _acc0 = Math.Min(_acc0 + dt, 1f);
+            if (inp.OutletCount > 1 && rate > 0f)
             {
                 _acc1 += rate * dt;
                 while (_acc1 >= 1f) { _acc1 -= 1f; Spawn(ref inp, inp.O1X, inp.O1Y, inp.O1Z, inp.D1X, inp.D1Z, inp.ExitSpeed, r0, drag, 0.22f, feedDensity); }
             }
-            else _acc1 = 0f;
+            else _acc1 = Math.Min(_acc1 + dt, 1f);
             // Souffle au pied de la fusée : bouffées lancées dans toutes les directions, freinées vite.
             // Seulement si le souffle étalé est franc : un souffle faible (fusée déjà haute) semait de petites boules
             // isolées autour du pas. Grosses bouffées lentes qui se rejoignent en un bourrelet autour du pied.
@@ -159,9 +178,14 @@ namespace GroundBlastFx.Model
             float side = (float)(_rng.NextDouble() * 2.0 - 1.0) * 0.3f;
             ref Puff q = ref Items[slot];
             q.Alive = true;
-            q.X = x + dx * 0.5f * r0; q.Z = z + dz * 0.5f * r0; q.Y = y;
             float s = speed * (0.85f + 0.3f * (float)_rng.NextDouble());
             q.Vx = (dx - dz * side) * s; q.Vz = (dz + dx * side) * s;
+            // Née au fond de la bouche, elle met « exit » secondes à en sortir (âge 0 : une demi-largeur devant la bouche).
+            // À partir de là, trajet, grossissement et vieillissement sont ceux d'une bouffée lâchée à cet endroit.
+            float exit = 0.5f * r0 / Math.Max(s, 1f);
+            q.X = x + dx * 0.5f * r0 - q.Vx * exit; q.Z = z + dz * 0.5f * r0 - q.Vz * exit; q.Y = y;
+            q.Size = BirthSize;
+            q.Growth = 0.5f / exit;
             q.Vy = 0f;
             q.R0 = r0; q.Radius = r0;
             // Taille plafonnée à 45 m : un gros lanceur fait un nuage de NOMBREUSES bouffées (relief en chou-fleur), pas
@@ -172,7 +196,7 @@ namespace GroundBlastFx.Model
             q.Fade = 1f;
             q.Tall = 1f;
             q.TallK = 0.45f + 0.9f * (float)_rng.NextDouble();
-            q.Age = 0f;
+            q.Age = -exit;
             q.Life = Math.Max(inp.Life, 5f) * (0.85f + 0.3f * (float)_rng.NextDouble());
             q.Drag = drag;
         }
@@ -194,10 +218,11 @@ namespace GroundBlastFx.Model
                 {
                     if (j == i) continue;
                     ref Puff b = ref Items[j];
-                    if (b.Radius < a.Radius) continue;
+                    float cover = VisibleRadius(b);
+                    if (cover < a.Radius) continue;
                     float dx = a.X - b.X, dy = a.Y - b.Y, dz = a.Z - b.Z;
                     float d = (float)Math.Sqrt(dx * dx + dy * dy + dz * dz);
-                    float hidden = (b.Radius - d) / a.Radius;   // 1 = entièrement dans b
+                    float hidden = (cover - d) / a.Radius;   // 1 = entièrement dans b
                     if (hidden > best) { best = hidden; drop = i; }
                 }
             }
