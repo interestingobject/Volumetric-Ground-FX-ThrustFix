@@ -21,6 +21,7 @@ namespace GroundBlastFx.Core
         public float DissipationTimeS;
         public float FrontSpeedAtCutoffMs;
         public float IntensityAtCutoff;
+        public float SourceAtCutoff;
 
         // --- Ancrage ---
         public CelestialBody Body;
@@ -82,6 +83,8 @@ namespace GroundBlastFx.Core
         public float FlameIntensity;
         public float PriorityFade;
         public float CameraDistanceM;
+        public float SiteDistanceM;              // distance de la caméra au groupe de nuages du foyer (ClusterTracker.FindSites)
+        public bool Drawn;                       // a sa place à l'écran (MaxRenderedClusters au plus)
         public Vector3 WorldImpact;              // position monde de la frame courante (après lissage)
         public Vector3 WorldNormal;
         public Vector3 WorldAxis;
@@ -121,6 +124,7 @@ namespace GroundBlastFx.Core
             LeadVessel = null;
             HasNozzleLocal = false;
             FrontM = Intensity = FlameIntensity = PriorityFade = 0f;
+            Drawn = false;
             MaxCloudRadiusM = 0f;
             Activation = Lift = SteamVisibility = 0f;
             SiteKey = null;
@@ -134,6 +138,38 @@ namespace GroundBlastFx.Core
             Source = 0f;
             SurfaceSet = false;
             SurfaceMismatchTicks = 0;
+        }
+
+        /// <summary>
+        /// Échange les nuages de deux foyers voisins : chacun garde son jet (impact, poussée, sondages) et continue le nuage de
+        /// l'autre. Le rendu reconnaît un nuage à son Id : pour lui, seul le jet change.
+        /// </summary>
+        public void SwapCloud(ClusterState other)
+        {
+            Swap(ref Id, ref other.Id);
+            Swap(ref Drawn, ref other.Drawn);
+            Swap(ref PriorityFade, ref other.PriorityFade);
+            Swap(ref TimeSinceIgnitionS, ref other.TimeSinceIgnitionS);
+            Swap(ref FrontM, ref other.FrontM);
+            Swap(ref MaxCloudRadiusM, ref other.MaxCloudRadiusM);
+            Swap(ref Intensity, ref other.Intensity);
+            Swap(ref FlameIntensity, ref other.FlameIntensity);
+            Swap(ref CALat, ref other.CALat);
+            Swap(ref CALon, ref other.CALon);
+            Swap(ref CAAlt, ref other.CAAlt);
+            Swap(ref CloudAnchorLocal, ref other.CloudAnchorLocal);
+            Swap(ref CloudUpLocal, ref other.CloudUpLocal);
+            Swap(ref WorldCloudAnchor, ref other.WorldCloudAnchor);
+            Swap(ref WorldCloudNorth, ref other.WorldCloudNorth);
+            Swap(ref WorldCloudUp, ref other.WorldCloudUp);
+            Swap(ref PadRef, ref other.PadRef);
+        }
+
+        private static void Swap<T>(ref T a, ref T b)
+        {
+            T old = a;
+            a = b;
+            b = old;
         }
     }
 }

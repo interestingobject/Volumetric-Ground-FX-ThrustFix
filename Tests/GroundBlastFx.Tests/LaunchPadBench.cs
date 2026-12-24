@@ -42,6 +42,7 @@ namespace GroundBlastFx.Tests
         public readonly List<PadEvent> Events = new List<PadEvent>();
         /// <summary>Hauteur (m) des tuyères au-dessus de la table du pas, et décalage horizontal de la fusée.</summary>
         public float HeightM = 0.7f, OffsetX = 0f;
+        public Vector3 CameraPosition { set { _camera.transform.position = value; } }
         /// <summary>Numéro du moteur touché par SampleFault.OneJetEmpty.</summary>
         public int LostEngine = 0;
         /// <summary>Sondages faits depuis l'allumage.</summary>
@@ -63,6 +64,7 @@ namespace GroundBlastFx.Tests
 
         private readonly SurfaceClassifier _classifier = new SurfaceClassifier();
         private readonly ImpingementCluster[] _clusters = new ImpingementCluster[ClusterTracker.MaxClusters];
+        private int _drawnClouds;
         private readonly ScorchMark[] _marks = new ScorchMark[1];
         private readonly RendererSettings _settings = new RendererSettings { Quality = QualityLevel.Ultra };
         private readonly AssetBundle _bundle = new AssetBundle();
@@ -104,8 +106,8 @@ namespace GroundBlastFx.Tests
             pad.GroundEdgeM[i] = 5f;
         }
 
-        /// <summary>Ajoute un moteur éteint, à x mètres à l'est de l'axe de la fusée.</summary>
-        public ModuleEngines AddEngine(float x, Vessel vessel = null)
+        /// <summary>Ajoute un moteur éteint, à x mètres à l'est et z mètres au nord de l'axe de la fusée.</summary>
+        public ModuleEngines AddEngine(float x, Vessel vessel = null, float z = 0f)
         {
             if (vessel == null) vessel = Rocket;
             if (!FlightGlobals.VesselsLoaded.Contains(vessel)) FlightGlobals.VesselsLoaded.Add(vessel);
@@ -115,7 +117,7 @@ namespace GroundBlastFx.Tests
             part.Modules.Add(engine);
             vessel.parts.Add(part);
             _engines.Add(engine);
-            _nozzles.Add(new Vector3(x, 0f, 0f));
+            _nozzles.Add(new Vector3(x, 0f, z));
             return engine;
         }
 
@@ -195,7 +197,7 @@ namespace GroundBlastFx.Tests
             Tracker.Advance(FrameS);
             int count = Tracker.BuildOutput(_clusters, _camera.transform.position, _settings, FrameS);
             RenderEnvironment env = RenderEnvironment.FromSun(Vector3.up, Color.white, Vector3.up, 1f, Color.white, Time.time, FrameS);
-            _core.Prepare(_camera, _clusters, count, _marks, 0, _settings, ref env);
+            _drawnClouds = _core.Prepare(_camera, _clusters, count, _marks, 0, _settings, ref env);
             _core.Record(Drawn, 640, 360, 2, 1);
         }
 
@@ -316,6 +318,30 @@ namespace GroundBlastFx.Tests
                 for (int i = 0; i < puffs.Length; i += 2) if (puffs[i].w > 0f) n++;
                 return n;
             }
+        }
+
+        /// <summary>Nuages dessinés à la dernière image.</summary>
+        public List<ImpingementCluster> DrawnClouds()
+        {
+            var clouds = new List<ImpingementCluster>();
+            for (int i = 0; i < _drawnClouds; i++) clouds.Add(_clusters[i]);
+            return clouds;
+        }
+
+        /// <summary>Position dans la scène de chaque bouffée envoyée au GPU ; null pour un emplacement vide.</summary>
+        public Vector3?[] PuffPositions()
+        {
+            var puffs = (Vector4[])_bundle.Compute.Buffers["_GEPuffs"].Data;
+            var positions = new Vector3?[puffs.Length / 2];
+            for (int i = 0; i < positions.Length; i++)
+            {
+                Vector4 q = puffs[2 * i];
+                if (q.w <= 0f) continue;
+                int slot = i / PadPuffs.Capacity;
+                Vector3 up = _bundle.Compute.Vectors["_GEGridU"][slot], north = _bundle.Compute.Vectors["_GEGridN"][slot];
+                positions[i] = (Vector3)_bundle.Compute.Vectors["_GEGridO"][slot] + Vector3.Cross(up, north) * q.x + up * q.y + north * q.z;
+            }
+            return positions;
         }
 
         /// <summary>Vitesse de sortie des bouches (m/s) du premier emplacement de rendu ; 0 tant qu'il n'y a pas de foyer.</summary>

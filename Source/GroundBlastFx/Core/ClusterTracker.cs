@@ -12,7 +12,8 @@ namespace GroundBlastFx.Core
     /// - appariement des foyers d'un sondage avec ceux du sondage précédent → identifiant stable ;
     /// - ancrage lat/lon/alt (sol) ou Transform de pièce (pont de barge), lissé entre deux sondages ;
     /// - front R_front intégré à chaque frame, dissipation après coupure (20 à 90 s), arrêt net dans le vide ;
-    /// - priorité caméra : au-delà de MaxRenderedClusters, fondu de sortie des foyers les plus lointains ;
+    /// - places à l'écran : au-delà de MaxRenderedClusters, le groupe de nuages le plus proche de la caméra d'abord ; dans un
+    ///   groupe, chaque nuage affiché garde sa place (ChooseDrawn) et reçoit les jets les plus puissants (FeedDrawnClouds) ;
     /// - LOD proposé, vent, couleurs du sol (corps / biome / surface).
     /// </summary>
     public sealed class ClusterTracker
@@ -30,6 +31,7 @@ namespace GroundBlastFx.Core
 
         private readonly ClusterState[] _states = new ClusterState[MaxClusters];
         private readonly int[] _order = new int[MaxClusters];
+        private readonly bool[] _wanted = new bool[MaxClusters];
         private int _nextId = 1;
         private bool _warnedFull;
         private readonly Dictionary<string, HashSet<string>> _biomesSeen = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
@@ -91,7 +93,7 @@ namespace GroundBlastFx.Core
                 // en biais), un nouveau foyer naît et l'ancien se dissipe sur place. Zone portée à 0,65 R_max
                 // en 1.6 (la grille couvre 1,45 R_max) : moins de foyers, donc moins de nuages qui repartent de zéro.
                 float anchorD = s.CloudAnchorSet ? Vector3.Distance(s.WorldCloudAnchor, g.ImpactWorld) : 0f;
-                float domain = Mathf.Max(p.ClusterMatchMinM, 0.65f * Mathf.Max(s.MaxCloudRadiusM, 1.5f * g.EnvelopeRadiusM));
+                float domain = CloudReach(s, g.EnvelopeRadiusM, p);
                 if (anchorD > domain) continue;
                 if (!s.EnginesActive && s.TimeSinceCutoffS > p.ClusterRelightWindowS)
                 {
@@ -145,6 +147,12 @@ namespace GroundBlastFx.Core
                 best.PreviousPadThrustN = g.PreviousPadThrustN;
         }
 
+        /// <summary>Distance (m) entre l'origine d'un nuage et un jet au-delà de laquelle ce jet ne l'alimente plus.</summary>
+        private static float CloudReach(ClusterState s, float patchRadiusM, PhysicsParams p)
+        {
+            return Mathf.Max(p.ClusterMatchMinM, 0.65f * Mathf.Max(s.MaxCloudRadiusM, 1.5f * patchRadiusM));
+        }
+
         public void EndTick()
         {
             PhysicsParams p = GeConfig.Physics;
@@ -168,6 +176,7 @@ namespace GroundBlastFx.Core
             s.FrontSpeedAtCutoffMs = CloudFrontModel.FrontSpeed(s.FrontM, s.ImpingementRadiusM, s.WallJetVelocityMs, s.MaxCloudRadiusM, p);
             s.DissipationTimeS = CloudFrontModel.DissipationTime(s.FrontM, p) * (s.Surface == SurfaceKind.LaunchPad ? p.PadSteamDissipationFactor : 1f);
             s.IntensityAtCutoff = s.Intensity;
+            s.SourceAtCutoff = s.Source;
         }
 
         private ClusterState Allocate()
@@ -485,8 +494,8 @@ namespace GroundBlastFx.Core
         }
 
         /// <summary>
-        /// Remplit le tableau du contrat, trié du plus proche au plus lointain de la caméra.
-        /// Les foyers hors budget ou de portée sortent progressivement du rendu.
+        /// Remplit le tableau du contrat : les foyers affichés, du plus proche au plus lointain de la caméra, puis ceux qui
+        /// sont hors budget ou hors de portée et qui sortent progressivement du rendu.
         /// </summary>
         public int BuildOutput(ImpingementCluster[] output, Vector3 cameraPos, RendererSettings settings, float dt)
         {
@@ -508,23 +517,161 @@ namespace GroundBlastFx.Core
                 _order[j + 1] = v;
             }
 
-            int rank = 0, count = 0;
+            ChooseDrawn(n, settings);
+
+            int count = 0;
             float fadeInK = dt > 0f ? 1f - Mathf.Exp(-dt / 0.5f) : 0f;
             float fadeOutK = dt > 0f ? 1f - Mathf.Exp(-dt / 2.5f) : 0f;
-            for (int oi = 0; oi < n; oi++)
+            // Le rendu ne prend que les premiers du tableau : d'abord les foyers affichés (tour 0), puis les autres (tour 1).
+            for (int turn = 0; turn < 2; turn++)
             {
-                ClusterState s = _states[_order[oi]];
-                bool wanted = rank < settings.MaxRenderedClusters && s.CameraDistanceM <= settings.MaxRenderDistanceM + s.FrontM;
-                if (wanted) rank++;
-                float fadeStart = Mathf.Max(0f, settings.MaxRenderDistanceM - Mathf.Max(150f, settings.MaxRenderDistanceM * 0.15f));
-                float distanceFade = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(fadeStart, settings.MaxRenderDistanceM + s.FrontM, s.CameraDistanceM));
-                float target = wanted ? distanceFade : 0f;
-                s.PriorityFade += (target - s.PriorityFade) * (target > s.PriorityFade ? fadeInK : fadeOutK);
-                if (s.PriorityFade < 0.002f && !wanted) { s.PriorityFade = 0f; continue; }
-                if (count >= output.Length) break;
-                Fill(ref output[count++], s);
+                for (int oi = 0; oi < n; oi++)
+                {
+                    ClusterState s = _states[_order[oi]];
+                    if (s.Drawn != (turn == 0)) continue;
+                    float fadeStart = Mathf.Max(0f, settings.MaxRenderDistanceM - Mathf.Max(150f, settings.MaxRenderDistanceM * 0.15f));
+                    float distanceFade = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(fadeStart, settings.MaxRenderDistanceM + s.FrontM, s.CameraDistanceM));
+                    float target = s.Drawn ? distanceFade : 0f;
+                    s.PriorityFade += (target - s.PriorityFade) * (target > s.PriorityFade ? fadeInK : fadeOutK);
+                    if (s.PriorityFade < 0.002f && !s.Drawn) { s.PriorityFade = 0f; continue; }
+                    if (count >= output.Length) break;
+                    Fill(ref output[count++], s);
+                }
             }
             return count;
+        }
+
+        /// <summary>
+        /// Donne les places à l'écran. Un foyer qui perd la sienne recommence son nuage de zéro quand il la reprend. Avant, seule
+        /// la distance à la caméra comptait : autour d'une fusée à plus de quatre foyers, la vapeur repartait de zéro chaque
+        /// fois que la caméra changeait de côté.
+        /// </summary>
+        private void ChooseDrawn(int n, RendererSettings settings)
+        {
+            int places = Mathf.Min(settings.MaxRenderedClusters, Rendering.RenderCore.MaxClusters);
+            if (n > places)
+            {
+                FindSites(n);
+                int taken = 0;
+                for (int i = 0; i < n; i++) if (_states[_order[i]].Drawn) taken++;
+                if (taken >= places) FeedDrawnClouds();
+            }
+            for (int i = 0; i < n; i++)
+            {
+                ClusterState s = _states[_order[i]];
+                int before = 0;
+                for (int j = 0; j < n; j++)
+                {
+                    ClusterState other = _states[_order[j]];
+                    if (j != i && InRange(other, settings) && ComesFirst(other, s)) before++;
+                }
+                _wanted[i] = InRange(s, settings) && before < places;
+            }
+            for (int i = 0; i < n; i++) _states[_order[i]].Drawn = _wanted[i];
+        }
+
+        private static bool InRange(ClusterState s, RendererSettings settings)
+        {
+            return s.CameraDistanceM <= settings.MaxRenderDistanceM + s.FrontM;
+        }
+
+        /// <summary>Vrai si a passe avant b. La caméra ne départage que des groupes de nuages séparés.</summary>
+        private static bool ComesFirst(ClusterState a, ClusterState b)
+        {
+            if (a.SiteDistanceM != b.SiteDistanceM) return a.SiteDistanceM < b.SiteDistanceM;
+            if (a.EnginesActive != b.EnginesActive) return a.EnginesActive;
+            if (a.Drawn != b.Drawn) return a.Drawn;
+            return IsFresher(a, b);
+        }
+
+        /// <summary>Foyers éteints : le plus ancien, déjà le plus dissipé, passe après. Foyers alimentés : le plus gros d'abord.</summary>
+        private static bool IsFresher(ClusterState a, ClusterState b)
+        {
+            if (a.TimeSinceCutoffS != b.TimeSinceCutoffS) return a.TimeSinceCutoffS < b.TimeSinceCutoffS;
+            if (a.MaxCloudRadiusM != b.MaxCloudRadiusM) return a.MaxCloudRadiusM > b.MaxCloudRadiusM;
+            return a.Id < b.Id;
+        }
+
+        /// <summary>
+        /// Les nuages affichés reçoivent les jets les plus puissants. Quand des taches se réunissent au décollage, ou quand de gros
+        /// moteurs s'allument après les petits, le jet le plus fort peut tomber dans un foyer sans place à l'écran. Il passe alors
+        /// à un nuage affiché, qui continue au lieu de disparaître d'un coup pendant qu'un autre part de zéro.
+        /// </summary>
+        private void FeedDrawnClouds()
+        {
+            int swaps = 0;
+            while (swaps < MaxClusters && FeedOneCloud()) swaps++;
+        }
+
+        /// <summary>Donne un jet sans place à un nuage affiché ; faux s'il n'y a plus d'échange utile.</summary>
+        private bool FeedOneCloud()
+        {
+            for (int i = 0; i < MaxClusters; i++)
+            {
+                ClusterState jet = _states[i];
+                if (!jet.InUse || jet.Drawn || !jet.EnginesActive) continue;
+                ClusterState cloud = null;
+                for (int j = 0; j < MaxClusters; j++)
+                {
+                    ClusterState s = _states[j];
+                    if (s.InUse && s.Drawn && CanTakeJet(s, jet) && (cloud == null || NeedsJetMore(s, cloud))) cloud = s;
+                }
+                if (cloud == null) continue;
+                // Le nuage qui vient de perdre son jet (à cette image) continue sans creux, même si le nouveau démarre à peine.
+                bool justCut = !cloud.EnginesActive && cloud.TimeSinceCutoffS < 0.1f;
+                jet.Source = Mathf.Max(jet.Source, justCut ? cloud.SourceAtCutoff : cloud.Source);
+                jet.SwapCloud(cloud);
+                return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Vrai si le jet d'un foyer sans place peut continuer ce nuage affiché : nuage sans jet ou deux fois moins alimenté, même
+        /// sol, assez près de son origine.
+        /// </summary>
+        private static bool CanTakeJet(ClusterState cloud, ClusterState jet)
+        {
+            if (cloud.EnginesActive && jet.ThrustN <= 2f * cloud.ThrustN) return false;
+            if (cloud.IsDemo != jet.IsDemo || cloud.Body != jet.Body) return false;
+            if (cloud.Surface != jet.Surface || cloud.AnchorTransform != jet.AnchorTransform) return false;
+            return Vector3.Distance(cloud.WorldCloudAnchor, jet.WorldImpact) <= CloudReach(cloud, jet.ImpingementRadiusM, GeConfig.Physics);
+        }
+
+        /// <summary>D'abord les nuages dont le jet manque à ce sondage, puis le moins alimenté.</summary>
+        private static bool NeedsJetMore(ClusterState a, ClusterState b)
+        {
+            float feedA = a.MatchedThisTick ? a.ThrustN : 0f;
+            float feedB = b.MatchedThisTick ? b.ThrustN : 0f;
+            if (feedA != feedB) return feedA < feedB;
+            return IsFresher(a, b);
+        }
+
+        /// <summary>
+        /// Des nuages nés l'un dans l'autre, de proche en proche, forment un seul groupe. Tous reçoivent la même distance à la
+        /// caméra, celle du plus proche : tourner autour du groupe ne change donc pas leur ordre.
+        /// </summary>
+        private void FindSites(int n)
+        {
+            for (int i = 0; i < n; i++) _states[_order[i]].SiteDistanceM = _states[_order[i]].CameraDistanceM;
+            bool changed = true;
+            for (int pass = 1; pass < n && changed; pass++)
+            {
+                changed = false;
+                for (int i = 0; i < n; i++)
+                {
+                    ClusterState s = _states[_order[i]];
+                    for (int j = 0; j < n; j++)
+                    {
+                        ClusterState other = _states[_order[j]];
+                        if (other.SiteDistanceM >= s.SiteDistanceM) continue;
+                        float radius = Mathf.Max(s.MaxCloudRadiusM, other.MaxCloudRadiusM);
+                        if (Vector3.Distance(s.WorldCloudAnchor, other.WorldCloudAnchor) > radius) continue;
+                        s.SiteDistanceM = other.SiteDistanceM;
+                        changed = true;
+                    }
+                }
+            }
         }
 
         /// <summary>Pas de tir réels (sorties du déflecteur), fournis par le classifieur ; null dans les tests.</summary>
